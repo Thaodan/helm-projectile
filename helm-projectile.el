@@ -50,6 +50,8 @@
 (require 'helm-locate)
 (require 'helm-buffers)
 (require 'helm-files)
+;; Called as filtered-candiate-transformer
+(require 'helm-for-files)
 
 (require 'projectile)
 
@@ -229,7 +231,7 @@ It is there because Helm requires it."
 (defclass helm-projectile-projects-source (helm-source-sync helm-type-file)
   ((candidates :initform (lambda () (with-helm-current-buffer
                                       (mapcar #'copy-sequence
-                                              (projectile-known-projects)))))
+                                              projectile-known-projects))))
    (fuzzy-match :initform 'helm-projectile-fuzzy-match)
    (keymap :initform 'helm-projectile-projects-map)
    (mode-line :initform 'helm-read-file-name-mode-line-string)
@@ -568,16 +570,23 @@ Meant to be added to `helm-cleanup-hook', from which it removes
     (add-hook 'helm-after-update-hook #'helm-projectile--move-to-real)
     (add-hook 'helm-cleanup-hook #'helm-projectile--remove-move-to-real)))
 
-(defvar helm-source-projectile-files-list
-  (helm-build-sync-source "Projectile files"
-    :before-init-hook 'helm-source-projectile-files-list-before-init-hook
-    :candidates (lambda ()
-                  (when (projectile-project-p)
-                    (with-helm-current-buffer
-                      (cl-loop with root = (projectile-project-root)
-                               for display in (projectile-current-project-files)
-                               collect (cons display (expand-file-name display root))))))
-    :filtered-candidate-transformer
+(defclass helm-projectile-files-list-source (helm-source-sync helm-type-file)
+  ((before-init-hook :initform
+                     'helm-source-projectile-files-list-before-init-hook)
+   (candidates :initform
+               (lambda ()
+                 (when (projectile-project-p)
+                   (with-helm-current-buffer
+                     (cl-loop with root = (projectile-project-root)
+                              for display in
+                              (projectile-current-project-files)
+                              collect (expand-file-name display root))))))
+   (filtered-candidate-transformer
+    ;; overriden by helm-type-files
+    ;; FIXME: provide `helm-ff-toggle-basename'
+    ;; but relative to `projectile-project-root'.
+    ;; verify the other options below too.
+    :initform
     (lambda (files _source)
       (with-helm-current-buffer
         (let* ((root (projectile-project-root))
@@ -593,15 +602,29 @@ Meant to be added to `helm-cleanup-hook', from which it removes
                                 (helm-ff-prefix-filename file-at-root nil t))
                           (list (expand-file-name helm-pattern)
                                 (expand-file-name helm-pattern root))
-                          files))))))
-    :fuzzy-match helm-projectile-fuzzy-match
-    :keymap helm-projectile-find-file-map
-    :help-message 'helm-ff-help-message
-    :mode-line helm-read-file-name-mode-line-string
-    :action helm-projectile-file-actions
-    :persistent-action #'helm-projectile-file-persistent-action
-    :persistent-help "Preview file")
+                          files)))))))
+   (fuzzy-match :initform 'helm-projectile-fuzzy-match)
+   (keymap :initform 'helm-projectile-find-file-map)
+   (help-message :initform 'helm-ff-help-message)
+   (mode-line :initform 'helm-read-file-name-mode-line-string)
+   (action :initform 'helm-projectile-file-actions)
+   (persistent-action :initform #'helm-projectile-file-persistent-action)
+   (persistent-help :initform "Preview file"))
   "Helm source definition for Projectile files.")
+
+(cl-defmethod helm--setup-source :after ((source helm-projectile-files-list-source))
+"The `helm-projectile-projects-source` inherits from
+`helm-type-file` (which see), which sets up actions, keymap, and
+help message slots to file specific ones.  Override these slots
+to be specific to `helm-projectile-projects-source'."
+  (setf (slot-value source 'action) 'helm-projectile-file-actions)
+  (setf (slot-value source 'keymap) 'helm-projectile-find-file-map)
+  (setf (slot-value source 'fuzzy-match) 'helm-projectile-fuzzy-match)
+  (setf (slot-value source 'persistent-action) #'helm-projectile-file-persistent-action)
+  (setf (slot-value source 'persistent-help) "Preview file"))
+
+(defvar helm-source-projectile-files-list
+  (helm-make-source "Projectile files" 'helm-projectile-files-list-source))
 
 (defvar helm-source-projectile-files-in-all-projects-list
   (helm-build-sync-source "Projectile files in all Projects"
